@@ -1,0 +1,46 @@
+name: Build Zion Studio ARM64 DMG
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure native arm64 build
+        run: |
+          uname -m
+          xcodebuild -version
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+      - name: Compile application and engine tests
+        run: cmake --build build --config Release --parallel 2
+      - name: Run engine tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package and verify DMG
+        shell: bash
+        run: |
+          set -euxo pipefail
+          APP="build/ZionStudio_artefacts/Release/Zion Studio.app"
+          test -d "$APP"
+          BIN="$APP/Contents/MacOS/Zion Studio"
+          test -x "$BIN"
+          file "$BIN"
+          test "$(lipo -archs "$BIN")" = arm64
+          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$APP/Contents/Info.plist"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          mkdir -p staging dist
+          ditto "$APP" "staging/Zion Studio.app"
+          ln -s /Applications staging/Applications
+          hdiutil create -volname "Zion Studio" -srcfolder staging -ov -format UDZO "dist/ZionStudio-arm64.dmg"
+          hdiutil verify "dist/ZionStudio-arm64.dmg"
+          shasum -a 256 "dist/ZionStudio-arm64.dmg" > "dist/ZionStudio-arm64.dmg.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZionStudio-arm64-DMG
+          path: dist/*
+          if-no-files-found: error
